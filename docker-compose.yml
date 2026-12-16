@@ -1,0 +1,16 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: moveon
+      POSTGRES_PASSWORD: moveon
+      POSTGRES_DB: moveon
+    ports: ["5432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./apps/api/db/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
+  redis:
+    image: redis:7
+    ports: ["6379:6379"]
+volumes:
+  pgdata:
