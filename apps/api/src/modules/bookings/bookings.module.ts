@@ -5,9 +5,10 @@ import { PlatformFeesModule } from '../platform-fees/platform-fees.module';
 import { SeatInventoryModule } from '../seat-inventory/seat-inventory.module';
 import { CashbackModule } from '../cashback/cashback.module';
 import { AuthModule } from '../auth/auth.module';
+import { RefundsModule } from '../refunds/refunds.module';
 
 @Module({
-  imports: [PlatformFeesModule, SeatInventoryModule, CashbackModule, AuthModule],
+  imports: [PlatformFeesModule, SeatInventoryModule, CashbackModule, AuthModule, RefundsModule],
   providers: [BookingsService],
   controllers: [BookingsController],
   exports: [BookingsService],

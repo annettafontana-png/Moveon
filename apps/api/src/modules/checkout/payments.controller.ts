@@ -3,17 +3,18 @@ import { createHmac, timingSafeEqual } from 'crypto';
 import { Pool } from 'pg';
 import { PG_POOL } from '../../db/db.module';
 import { BookingsService } from '../bookings/bookings.service';
+import { RefundsService } from '../refunds/refunds.service';
 
 /**
  * Gateway webhook. Public endpoint, authenticated ONLY by HMAC signature over the raw body.
  * Generic event shape (adapt per gateway):
- *   { event: 'payment.captured' | 'payment.failed', orderId, paymentId, amount }
+ *   { event: 'payment.captured' | 'payment.failed' | 'refund.processed', orderId, paymentId?, amount? }
  * Payment success marks payment/seats only. It does NOT complete the trip or credit cashback.
  */
 @Controller('payments')
 export class PaymentsController {
   private log = new Logger('PaymentsWebhook');
-  constructor(@Inject(PG_POOL) private pool: Pool, private bookings: BookingsService) {}
+  constructor(@Inject(PG_POOL) private pool: Pool, private bookings: BookingsService, private refunds: RefundsService) {}
 
   @Post('webhook')
   @HttpCode(200)
@@ -46,6 +47,8 @@ export class PaymentsController {
         await this.pool.query(`UPDATE payments SET status='FAILED' WHERE id=$1`, [pay.id]);
         await this.pool.query(`UPDATE bookings SET payment_status='FAILED' WHERE id=$1 AND payment_status='PENDING'`, [pay.booking_id]);
       }
+    } else if (evt.event === 'refund.processed') {
+      await this.refunds.markRefunded(pay.id);
     }
     return { ok: true };
   }

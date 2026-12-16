@@ -4,6 +4,7 @@ import { AuthModule } from './modules/auth/auth.module';
 import { PlatformFeesModule } from './modules/platform-fees/platform-fees.module';
 import { SeatInventoryModule } from './modules/seat-inventory/seat-inventory.module';
 import { CashbackModule } from './modules/cashback/cashback.module';
+import { RefundsModule } from './modules/refunds/refunds.module';
 import { BookingsModule } from './modules/bookings/bookings.module';
 import { CheckoutModule } from './modules/checkout/checkout.module';
 import { HealthController } from './health.controller';
@@ -11,11 +12,11 @@ import { HealthController } from './health.controller';
 /**
  * Modular monolith: each module has clear boundaries so it can be extracted later.
  * Planned: users, verification, vehicles, carpool, taxi, bus, bike, commute,
- * matching, search, wallet, settlements, refunds, notifications, chat,
+ * matching, search, wallet, settlements, notifications, chat,
  * tracking, ratings, reports, disputes, fraud, admin, analytics.
  */
 @Module({
-  imports: [DbModule, AuthModule, PlatformFeesModule, SeatInventoryModule, CashbackModule, BookingsModule, CheckoutModule],
+  imports: [DbModule, AuthModule, PlatformFeesModule, SeatInventoryModule, CashbackModule, RefundsModule, BookingsModule, CheckoutModule],
   controllers: [HealthController],
 })
 export class AppModule {}

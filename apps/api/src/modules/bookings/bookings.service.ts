@@ -5,11 +5,13 @@ import { withTransaction } from '../../db/tx';
 import { PlatformFeesService } from '../platform-fees/platform-fees.service';
 import { SeatInventoryService } from '../seat-inventory/seat-inventory.service';
 import { CashbackService } from '../cashback/cashback.service';
+import { RefundsService } from '../refunds/refunds.service';
 
 /**
  * Booking, payment, trip and settlement statuses are SEPARATE.
  * - markPaymentSuccess  : only touches payment_status (+ seat BOOKED). Does NOT complete the trip.
  * - completeBooking     : verified completion -> fee, earnings ledger, settlement, cashback.
+ * - cancelBooking       : releases seats, starts a refund if the booking was paid, no fee charged.
  */
 @Injectable()
 export class BookingsService {
@@ -18,13 +20,15 @@ export class BookingsService {
     private fees: PlatformFeesService,
     private seats: SeatInventoryService,
     private cashback: CashbackService,
+    private refunds: RefundsService,
   ) {}
 
   async markPaymentSuccess(bookingId: string, gatewayPaymentId: string) {
     return withTransaction(this.pool, async (c) => {
-      const { rows } = await c.query(`SELECT payment_status FROM bookings WHERE id=$1 FOR UPDATE`, [bookingId]);
+      const { rows } = await c.query(`SELECT payment_status, booking_status FROM bookings WHERE id=$1 FOR UPDATE`, [bookingId]);
       if (!rows[0]) throw new BadRequestException('Booking not found');
       if (rows[0].payment_status === 'SUCCESS') return { idempotent: true }; // duplicate webhook
+      if (rows[0].booking_status === 'CANCELLED') throw new BadRequestException('Booking was cancelled; payment needs refund review');
       // Only the single PENDING attempt is updated (older attempts are FAILED and untouched).
       await c.query(`UPDATE payments SET status='SUCCESS', gateway_payment_id=$2 WHERE booking_id=$1 AND status='PENDING'`, [bookingId, gatewayPaymentId]);
       await c.query(`UPDATE bookings SET payment_status='SUCCESS', booking_status='CONFIRMED' WHERE id=$1`, [bookingId]);
@@ -84,15 +88,18 @@ export class BookingsService {
     });
   }
 
-  /** NOTE: cancelling an already-paid booking must also start a refund (refund module is next on the roadmap). */
   async cancelBooking(bookingId: string) {
-    return withTransaction(this.pool, async (c) => {
+    const refundId = await withTransaction(this.pool, async (c) => {
       const { rows } = await c.query(`SELECT booking_status FROM bookings WHERE id=$1 FOR UPDATE`, [bookingId]);
       if (!rows[0]) throw new BadRequestException('Booking not found');
       if (rows[0].booking_status === 'COMPLETED') throw new BadRequestException('Completed bookings cannot be cancelled');
+      if (rows[0].booking_status === 'CANCELLED') return null; // idempotent
       await c.query(`UPDATE bookings SET booking_status='CANCELLED', platform_fee=0 WHERE id=$1`, [bookingId]);
       await this.seats.releaseSeats(c, bookingId);
       await this.cashback.reverseForBooking(c, bookingId);
+      return this.refunds.initiateInTx(c, bookingId, 'Booking cancelled'); // null if nothing was paid
     });
+    if (refundId) await this.refunds.dispatchToGateway(refundId);
+    return { cancelled: true, refundId };
   }
 }
