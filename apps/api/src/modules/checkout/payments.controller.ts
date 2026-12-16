@@ -41,7 +41,7 @@ export class PaymentsController {
         this.log.error(`Amount mismatch for booking ${pay.booking_id}: expected ${pay.amount}, got ${evt.amount}`);
         throw new BadRequestException('Amount mismatch'); // needs manual review / fraud queue
       }
-      await this.bookings.markPaymentSuccess(pay.booking_id, evt.paymentId);
+      await this.bookings.markPaymentSuccess(pay.booking_id, pay.id, evt.paymentId);
     } else if (evt.event === 'payment.failed') {
       if (pay.status === 'PENDING') {
         await this.pool.query(`UPDATE payments SET status='FAILED' WHERE id=$1`, [pay.id]);

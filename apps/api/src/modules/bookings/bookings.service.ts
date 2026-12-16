@@ -1,5 +1,5 @@
-import { Inject, Injectable, BadRequestException } from '@nestjs/common';
-import { Pool } from 'pg';
+import { Inject, Injectable, BadRequestException, ConflictException } from '@nestjs/common';
+import { Pool, PoolClient } from 'pg';
 import { PG_POOL } from '../../db/db.module';
 import { withTransaction } from '../../db/tx';
 import { PlatformFeesService } from '../platform-fees/platform-fees.service';
@@ -12,7 +12,7 @@ const STALE_UNPAID_MINUTES = Number(process.env.STALE_UNPAID_MINUTES ?? 15);
 
 /**
  * Booking, payment, trip and settlement statuses are SEPARATE.
- * - markPaymentSuccess  : only touches payment_status (+ seat BOOKED). Does NOT complete the trip.
+ * - markPaymentSuccess  : records captured money, then confirms the booking or refunds it. Does NOT complete the trip.
  * - completeBooking     : verified completion -> fee, earnings ledger, settlement, cashback.
  * - cancelBooking       : releases seats, restores reserved cashback, starts a refund if paid, no fee charged.
  */
@@ -27,24 +27,72 @@ export class BookingsService {
     private wallet: WalletService,
   ) {}
 
-  async markPaymentSuccess(bookingId: string, gatewayPaymentId: string) {
-    return withTransaction(this.pool, async (c) => {
-      const { rows } = await c.query(`SELECT payment_status, booking_status FROM bookings WHERE id=$1 FOR UPDATE`, [bookingId]);
-      if (!rows[0]) throw new BadRequestException('Booking not found');
-      if (rows[0].payment_status === 'SUCCESS') return { idempotent: true }; // duplicate webhook
-      if (rows[0].booking_status === 'CANCELLED') throw new BadRequestException('Booking was cancelled; payment needs refund review');
-      // Only the single PENDING attempt is updated (older attempts are FAILED and untouched).
-      await c.query(`UPDATE payments SET status='SUCCESS', gateway_payment_id=$2 WHERE booking_id=$1 AND status='PENDING'`, [bookingId, gatewayPaymentId]);
-      await c.query(`UPDATE bookings SET payment_status='SUCCESS', booking_status='CONFIRMED' WHERE id=$1`, [bookingId]);
-      await this.seats.confirmSeats(c, bookingId);
-      const { rows: bk } = await c.query(`SELECT payable FROM bookings WHERE id=$1`, [bookingId]);
+  /**
+   * The gateway has already taken the money, so this never rejects it: the booking is either confirmed or the
+   * payment is refunded (booking cancelled, seats gone, or a second charge for the same booking).
+   */
+  async markPaymentSuccess(bookingId: string, paymentRowId: string, gatewayPaymentId: string) {
+    const out = await withTransaction(this.pool, async (c): Promise<{ idempotent: boolean; refundId: string | null }> => {
+      const bq = await c.query(
+        `SELECT listing_id, passenger_id, category, seats_count, booking_status, payment_status FROM bookings WHERE id=$1 FOR UPDATE`, [bookingId]);
+      const b = bq.rows[0];
+      if (!b) throw new BadRequestException('Booking not found');
+      const pq = await c.query(`SELECT amount, gateway_payment_id FROM payments WHERE id=$1 AND booking_id=$2 FOR UPDATE`, [paymentRowId, bookingId]);
+      const pay = pq.rows[0];
+      if (!pay) throw new BadRequestException('Payment not found');
+      if (pay.gateway_payment_id) {
+        // Redelivered webhook. Hand back any refund so a failed dispatch is tried again.
+        const r = await c.query(`SELECT id FROM refunds WHERE payment_id=$1`, [paymentRowId]);
+        return { idempotent: true, refundId: r.rows[0]?.id ?? null };
+      }
+
+      await c.query(`UPDATE payments SET status='SUCCESS', gateway_payment_id=$2 WHERE id=$1`, [paymentRowId, gatewayPaymentId]);
       await c.query(
         `INSERT INTO ledger_entries (ledger, entry_type, amount, booking_id, reference, idempotency_key)
          VALUES ('PAYMENT_COLLECTION','CREDIT',$1,$2,'payment-success',$3)`,
-        [bk[0].payable, bookingId, `pay-${gatewayPaymentId}`],
+        [pay.amount, bookingId, `pay-${gatewayPaymentId}`],
       );
-      return { idempotent: false };
+
+      if (b.payment_status === 'SUCCESS') {
+        return { idempotent: false, refundId: await this.refunds.initiateForPaymentInTx(c, paymentRowId, 'Duplicate payment') };
+      }
+      if (b.booking_status === 'REQUESTED' && (await this.claimSeats(c, bookingId, b))) {
+        await c.query(`UPDATE payments SET status='FAILED' WHERE booking_id=$1 AND status='PENDING'`, [bookingId]);
+        await c.query(`UPDATE bookings SET payment_status='SUCCESS', booking_status='CONFIRMED' WHERE id=$1`, [bookingId]);
+        return { idempotent: false, refundId: null };
+      }
+
+      if (b.booking_status === 'REQUESTED') {
+        await c.query(`UPDATE bookings SET booking_status='CANCELLED', platform_fee=0 WHERE id=$1`, [bookingId]);
+        await this.seats.releaseSeats(c, bookingId);
+        await this.wallet.restoreInTx(c, bookingId);
+        await c.query(`UPDATE payments SET status='FAILED' WHERE booking_id=$1 AND status='PENDING'`, [bookingId]);
+      }
+      const refundId = await this.refunds.initiateForPaymentInTx(c, paymentRowId, 'Payment arrived after the booking could no longer be held');
+      await c.query(`UPDATE bookings SET payment_status='REFUND_PROCESSING' WHERE id=$1`, [bookingId]);
+      await c.query(
+        `INSERT INTO notifications (user_id, kind, title, body) VALUES ($1,'REFUND','Booking not confirmed','Your payment arrived too late. A refund has been started.')`,
+        [b.passenger_id]);
+      return { idempotent: false, refundId };
     });
+    if (out.refundId) await this.refunds.dispatchToGateway(out.refundId);
+    return out;
+  }
+
+  /** True only if the seats paid for can really be given to this booking. */
+  private async claimSeats(c: PoolClient, bookingId: string, b: { listing_id: string; category: string; seats_count: number }) {
+    if (b.category === 'BUS') {
+      await this.seats.confirmSeats(c, bookingId);
+      const q = await c.query(`SELECT count(*)::int AS n FROM seats WHERE booking_id=$1 AND state='BOOKED'`, [bookingId]);
+      return q.rows[0].n === b.seats_count;
+    }
+    // Lock the listing so two late payments cannot both take the last seat.
+    const l = await c.query(`SELECT total_seats FROM listings WHERE id=$1 FOR UPDATE`, [b.listing_id]);
+    const used = await c.query(
+      `SELECT COALESCE(SUM(seats_count),0)::int AS n FROM bookings
+        WHERE listing_id=$1 AND id<>$2 AND payment_status='SUCCESS' AND booking_status IN ('CONFIRMED','COMPLETED')`,
+      [b.listing_id, bookingId]);
+    return b.seats_count <= l.rows[0].total_seats - used.rows[0].n;
   }
 
   /** Publisher/operator confirms completion (trip OTP / end-trip). Backend then verifies. */
@@ -92,12 +140,15 @@ export class BookingsService {
     });
   }
 
-  async cancelBooking(bookingId: string) {
+  /** After pickup is verified only an admin (dispute handling) can cancel. */
+  async cancelBooking(bookingId: string, opts: { allowBoarded?: boolean } = {}) {
     const refundId = await withTransaction(this.pool, async (c) => {
-      const { rows } = await c.query(`SELECT booking_status FROM bookings WHERE id=$1 FOR UPDATE`, [bookingId]);
+      const { rows } = await c.query(`SELECT booking_status, pickup_verified_at FROM bookings WHERE id=$1 FOR UPDATE`, [bookingId]);
       if (!rows[0]) throw new BadRequestException('Booking not found');
       if (rows[0].booking_status === 'COMPLETED') throw new BadRequestException('Completed bookings cannot be cancelled');
       if (rows[0].booking_status === 'CANCELLED') return null; // idempotent
+      if (rows[0].pickup_verified_at && !opts.allowBoarded)
+        throw new ConflictException('The journey has started. Contact support to dispute this booking.');
       await c.query(`UPDATE bookings SET booking_status='CANCELLED', platform_fee=0 WHERE id=$1`, [bookingId]);
       await this.seats.releaseSeats(c, bookingId);
       await this.cashback.reverseForBooking(c, bookingId);

@@ -14,6 +14,7 @@ All routes need login. Operator routes check in the database that the caller own
 
 Set `TICKET_SECRET` (16+ characters). A built-in secret is used only when `NODE_ENV` is `development` or `test`.
 
+If a payment arrives after its seats were taken, the booking is cancelled and the payment refunded.
+
 ## Not yet built
 - QR drawing and scanning screens in the mobile app.
-- A fix for late payment after a seat lock expires. Such a booking gets no ticket, but no refund starts either.

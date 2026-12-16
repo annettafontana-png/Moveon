@@ -7,11 +7,12 @@ import { withTransaction } from '../../db/tx';
 export const REPORT_KINDS = ['SUSPECTED_COMMERCIAL', 'SAFETY', 'FRAUD', 'HARASSMENT', 'OTHER'] as const;
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 
+// Must only promise what really happens. No SMS sender exists yet.
 export const EMERGENCY_GUIDANCE = [
   'If you are in immediate danger, call 112 (India emergency number).',
+  'Your trusted contacts have NOT been messaged. Call or message them yourself now.',
   'Move to a public, well-lit place if you can do so safely.',
-  'Your trusted contacts have been sent your last location.',
-  'MoveOn support has been alerted. Keep your phone reachable.',
+  'Do not wait for MoveOn to respond.',
 ];
 
 @Injectable()
@@ -39,7 +40,7 @@ export class SafetyService {
         `INSERT INTO notifications (user_id, kind, title, body)
          SELECT ur.user_id,'SOS','SOS alert','SOS event ${e.rows[0].id} needs immediate attention'
            FROM user_roles ur WHERE ur.role='SUPPORT' AND ur.status='VERIFIED'`);
-      return { sosId: e.rows[0].id, contactsNotified: contacts.rowCount, guidance: EMERGENCY_GUIDANCE };
+      return { sosId: e.rows[0].id, contactsNotified: 0, guidance: EMERGENCY_GUIDANCE };
     });
   }
 

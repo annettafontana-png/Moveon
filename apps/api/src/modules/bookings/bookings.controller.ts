@@ -33,6 +33,6 @@ export class BookingsController {
     const r = rows[0];
     const allowed = r && (r.passenger_id === user.sub || r.publisher_id === user.sub || r.operator_owner === user.sub || user.roles.includes('ADMIN'));
     if (!allowed) throw new ForbiddenException('Not allowed');
-    return this.bookings.cancelBooking(id);
+    return this.bookings.cancelBooking(id, { allowBoarded: user.roles.includes('ADMIN') });
   }
 }

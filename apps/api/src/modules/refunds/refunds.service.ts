@@ -26,17 +26,22 @@ export class RefundsService {
    */
   async initiateInTx(c: PoolClient, bookingId: string, reason: string): Promise<string | null> {
     const pq = await c.query(
-      `SELECT id, amount, gateway_payment_id FROM payments WHERE booking_id=$1 AND status='SUCCESS' FOR UPDATE`, [bookingId]);
-    const pay = pq.rows[0];
-    if (!pay) return null;
-    const existing = await c.query(`SELECT id FROM refunds WHERE payment_id=$1`, [pay.id]);
-    if (existing.rows[0]) return existing.rows[0].id; // idempotent
-
-    const r = await c.query(
-      `INSERT INTO refunds (payment_id, booking_id, amount, reason) VALUES ($1,$2,$3,$4) RETURNING id`,
-      [pay.id, bookingId, pay.amount, reason]);
-    await c.query(`UPDATE payments SET status='REFUND_PROCESSING' WHERE id=$1`, [pay.id]);
+      `SELECT id FROM payments WHERE booking_id=$1 AND status='SUCCESS' FOR UPDATE`, [bookingId]);
+    if (!pq.rows[0]) return null;
+    const refundId = await this.initiateForPaymentInTx(c, pq.rows[0].id, reason);
     await c.query(`UPDATE bookings SET payment_status='REFUND_PROCESSING' WHERE id=$1`, [bookingId]);
+    return refundId;
+  }
+
+  /** Refunds one captured payment. Leaves the booking alone, so a duplicate charge can be returned on its own. */
+  async initiateForPaymentInTx(c: PoolClient, paymentId: string, reason: string): Promise<string> {
+    const existing = await c.query(`SELECT id FROM refunds WHERE payment_id=$1`, [paymentId]);
+    if (existing.rows[0]) return existing.rows[0].id; // idempotent
+    const r = await c.query(
+      `INSERT INTO refunds (payment_id, booking_id, amount, reason)
+       SELECT id, booking_id, amount, $2 FROM payments WHERE id=$1 RETURNING id`,
+      [paymentId, reason]);
+    await c.query(`UPDATE payments SET status='REFUND_PROCESSING' WHERE id=$1`, [paymentId]);
     return r.rows[0].id;
   }
 
@@ -59,7 +64,8 @@ export class RefundsService {
       if (r.status === 'REFUNDED') return { idempotent: true };
       await c.query(`UPDATE refunds SET status='REFUNDED' WHERE id=$1`, [r.id]);
       await c.query(`UPDATE payments SET status='REFUNDED' WHERE id=$1`, [paymentId]);
-      await c.query(`UPDATE bookings SET payment_status='REFUNDED' WHERE id=$1`, [r.booking_id]);
+      // A refunded duplicate charge must not change a booking that is still paid and live.
+      await c.query(`UPDATE bookings SET payment_status='REFUNDED' WHERE id=$1 AND booking_status='CANCELLED'`, [r.booking_id]);
       await c.query(
         `INSERT INTO ledger_entries (ledger, entry_type, amount, booking_id, reference, idempotency_key)
          VALUES ('REFUND','DEBIT',$1,$2,'refund-completed',$3)`,
