@@ -1,0 +1,12 @@
+import { Module } from '@nestjs/common';
+import { AuthService } from './auth.service';
+import { AuthController } from './auth.controller';
+import { ConsoleSmsProvider, SMS_PROVIDER } from './sms.provider';
+import { JwtAuthGuard, RolesGuard } from './guards';
+
+@Module({
+  providers: [AuthService, JwtAuthGuard, RolesGuard, { provide: SMS_PROVIDER, useClass: ConsoleSmsProvider }],
+  controllers: [AuthController],
+  exports: [JwtAuthGuard, RolesGuard],
+})
+export class AuthModule {}
