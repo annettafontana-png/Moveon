@@ -25,7 +25,8 @@ export class BookingsService {
       const { rows } = await c.query(`SELECT payment_status FROM bookings WHERE id=$1 FOR UPDATE`, [bookingId]);
       if (!rows[0]) throw new BadRequestException('Booking not found');
       if (rows[0].payment_status === 'SUCCESS') return { idempotent: true }; // duplicate webhook
-      await c.query(`UPDATE payments SET status='SUCCESS', gateway_payment_id=$2 WHERE booking_id=$1`, [bookingId, gatewayPaymentId]);
+      // Only the single PENDING attempt is updated (older attempts are FAILED and untouched).
+      await c.query(`UPDATE payments SET status='SUCCESS', gateway_payment_id=$2 WHERE booking_id=$1 AND status='PENDING'`, [bookingId, gatewayPaymentId]);
       await c.query(`UPDATE bookings SET payment_status='SUCCESS', booking_status='CONFIRMED' WHERE id=$1`, [bookingId]);
       await this.seats.confirmSeats(c, bookingId);
       const { rows: bk } = await c.query(`SELECT payable FROM bookings WHERE id=$1`, [bookingId]);
@@ -54,7 +55,7 @@ export class BookingsService {
       if (b.booking_status === 'COMPLETED') return { alreadyCompleted: true };
       if (b.booking_status !== 'CONFIRMED') throw new BadRequestException('Booking not confirmed');
 
-      // Use the frozen snapshot if present so admin fee changes never alter confirmed bookings.
+      // Use the frozen snapshot so admin fee changes never alter confirmed bookings.
       const rule = b.fee_rule_snapshot?.kind
         ? b.fee_rule_snapshot
         : await this.fees.resolveRule(c, { category: b.category, cityId: b.city_id, vehicleType: b.vehicle_type, operatorId: b.operator_id });
@@ -83,6 +84,7 @@ export class BookingsService {
     });
   }
 
+  /** NOTE: cancelling an already-paid booking must also start a refund (refund module is next on the roadmap). */
   async cancelBooking(bookingId: string) {
     return withTransaction(this.pool, async (c) => {
       const { rows } = await c.query(`SELECT booking_status FROM bookings WHERE id=$1 FOR UPDATE`, [bookingId]);
