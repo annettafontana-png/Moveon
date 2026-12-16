@@ -7,10 +7,11 @@ import { PlatformFeesModule } from '../platform-fees/platform-fees.module';
 import { SeatInventoryModule } from '../seat-inventory/seat-inventory.module';
 import { BookingsModule } from '../bookings/bookings.module';
 import { RefundsModule } from '../refunds/refunds.module';
+import { WalletModule } from '../wallet/wallet.module';
 import { AuthModule } from '../auth/auth.module';
 
 @Module({
-  imports: [PlatformFeesModule, SeatInventoryModule, BookingsModule, RefundsModule, AuthModule],
+  imports: [PlatformFeesModule, SeatInventoryModule, BookingsModule, RefundsModule, WalletModule, AuthModule],
   providers: [CheckoutService, { provide: PAYMENT_GATEWAY, useClass: DevPaymentGateway }],
   controllers: [CheckoutController, PaymentsController],
 })

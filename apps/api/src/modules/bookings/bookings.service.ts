@@ -6,12 +6,15 @@ import { PlatformFeesService } from '../platform-fees/platform-fees.service';
 import { SeatInventoryService } from '../seat-inventory/seat-inventory.service';
 import { CashbackService } from '../cashback/cashback.service';
 import { RefundsService } from '../refunds/refunds.service';
+import { WalletService } from '../wallet/wallet.service';
+
+const STALE_UNPAID_MINUTES = Number(process.env.STALE_UNPAID_MINUTES ?? 15);
 
 /**
  * Booking, payment, trip and settlement statuses are SEPARATE.
  * - markPaymentSuccess  : only touches payment_status (+ seat BOOKED). Does NOT complete the trip.
  * - completeBooking     : verified completion -> fee, earnings ledger, settlement, cashback.
- * - cancelBooking       : releases seats, starts a refund if the booking was paid, no fee charged.
+ * - cancelBooking       : releases seats, restores reserved cashback, starts a refund if paid, no fee charged.
  */
 @Injectable()
 export class BookingsService {
@@ -21,6 +24,7 @@ export class BookingsService {
     private seats: SeatInventoryService,
     private cashback: CashbackService,
     private refunds: RefundsService,
+    private wallet: WalletService,
   ) {}
 
   async markPaymentSuccess(bookingId: string, gatewayPaymentId: string) {
@@ -97,9 +101,24 @@ export class BookingsService {
       await c.query(`UPDATE bookings SET booking_status='CANCELLED', platform_fee=0 WHERE id=$1`, [bookingId]);
       await this.seats.releaseSeats(c, bookingId);
       await this.cashback.reverseForBooking(c, bookingId);
+      await this.wallet.restoreInTx(c, bookingId);
+      await c.query(`UPDATE payments SET status='FAILED' WHERE booking_id=$1 AND status='PENDING'`, [bookingId]);
       return this.refunds.initiateInTx(c, bookingId, 'Booking cancelled'); // null if nothing was paid
     });
     if (refundId) await this.refunds.dispatchToGateway(refundId);
     return { cancelled: true, refundId };
+  }
+
+  /**
+   * Cancels unpaid bookings that have held seats/cashback too long (run by a scheduler/SQS job later).
+   * Never touches bookings with a successful payment.
+   */
+  async expireStaleUnpaid(): Promise<number> {
+    const { rows } = await this.pool.query(
+      `SELECT id FROM bookings WHERE booking_status='REQUESTED' AND payment_status IN ('PENDING','FAILED')
+          AND created_at < now() - ($1 || ' minutes')::interval LIMIT 200`, [String(STALE_UNPAID_MINUTES)]);
+    let n = 0;
+    for (const r of rows) { try { await this.cancelBooking(r.id); n++; } catch { /* continue with the rest */ } }
+    return n;
   }
 }

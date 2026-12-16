@@ -1,9 +1,11 @@
 import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { randomUUID } from 'crypto';
 import { Pool } from 'pg';
 import { PG_POOL } from '../../db/db.module';
 import { withTransaction } from '../../db/tx';
 import { PlatformFeesService } from '../platform-fees/platform-fees.service';
 import { SeatInventoryService } from '../seat-inventory/seat-inventory.service';
+import { WalletService } from '../wallet/wallet.service';
 import { PAYMENT_GATEWAY, PaymentGateway } from './payment.gateway';
 
 export interface CreateBookingDto {
@@ -11,8 +13,11 @@ export interface CreateBookingDto {
   seats: number;
   seatLabels?: string[]; // required for BUS
   fullVehicle?: boolean;
+  applyCashback?: boolean;
   idempotencyKey: string;
 }
+
+const MIN_PAYABLE = 100; // INR 1 — gateways reject zero-amount orders
 
 @Injectable()
 export class CheckoutService {
@@ -21,11 +26,14 @@ export class CheckoutService {
     @Inject(PAYMENT_GATEWAY) private gateway: PaymentGateway,
     private fees: PlatformFeesService,
     private seatInv: SeatInventoryService,
+    private wallet: WalletService,
   ) {}
 
   /**
    * Price is ALWAYS computed server-side from the listing. The client never sends an amount.
    * The fee rule is frozen onto the booking so later admin changes cannot alter it.
+   * Cashback applied reduces what the passenger pays; the publisher still earns on the full listed amount
+   * (cashback is platform-funded marketing spend).
    */
   async createBooking(passengerId: string, dto: CreateBookingDto) {
     if (!dto?.listingId || !dto.idempotencyKey || dto.idempotencyKey.length < 8 || dto.idempotencyKey.length > 100)
@@ -34,8 +42,8 @@ export class CheckoutService {
     const key = `${passengerId}:${dto.idempotencyKey}`;
 
     const created = await withTransaction(this.pool, async (c) => {
-      const dup = await c.query(`SELECT id, payable, payment_status FROM bookings WHERE idempotency_key=$1`, [key]);
-      if (dup.rows[0]) return { id: dup.rows[0].id as string, payable: Number(dup.rows[0].payable), replay: true, category: null as any, needsSeatLock: false };
+      const dup = await c.query(`SELECT id, payable FROM bookings WHERE idempotency_key=$1`, [key]);
+      if (dup.rows[0]) return { id: dup.rows[0].id as string, payable: Number(dup.rows[0].payable), replay: true, needsSeatLock: false };
 
       const lq = await c.query(
         `SELECT l.*, v.vehicle_type FROM listings l LEFT JOIN vehicles v ON v.id=l.vehicle_id WHERE l.id=$1 FOR UPDATE OF l`, [dto.listingId]);
@@ -67,15 +75,23 @@ export class CheckoutService {
       const rule = await this.fees.resolveRule(c, { category: l.category, cityId: l.city_id ?? undefined, vehicleType: l.vehicle_type ?? undefined, operatorId: l.operator_id ?? undefined });
       const base = Number(l.price_per_seat) * seats;
       const taxes = 0; // TODO: GST per category/city configuration
-      const payable = base + taxes;
+      const gross = base + taxes;
 
-      const b = await c.query(
-        `INSERT INTO bookings (listing_id, passenger_id, category, seats_count, full_vehicle, base_amount, taxes, payable, fee_rule_snapshot, idempotency_key)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
-        [l.id, passengerId, l.category, seats, !!dto.fullVehicle, base, taxes, payable, JSON.stringify(rule), key]);
-      const bookingId: string = b.rows[0].id;
+      const bookingId = randomUUID();
+      await c.query(
+        `INSERT INTO bookings (id, listing_id, passenger_id, category, seats_count, full_vehicle, base_amount, taxes, payable, fee_rule_snapshot, idempotency_key)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+        [bookingId, l.id, passengerId, l.category, seats, !!dto.fullVehicle, base, taxes, gross, JSON.stringify(rule), key]);
+
+      let cashbackApplied = 0;
+      if (dto.applyCashback) {
+        cashbackApplied = await this.wallet.reserveInTx(c, passengerId, Math.max(0, gross - MIN_PAYABLE), bookingId);
+        if (cashbackApplied > 0)
+          await c.query(`UPDATE bookings SET cashback_applied=$2, payable=$3 WHERE id=$1`, [bookingId, cashbackApplied, gross - cashbackApplied]);
+      }
+      const payable = gross - cashbackApplied;
       await c.query(`INSERT INTO payments (booking_id, amount, idempotency_key) VALUES ($1,$2,$3)`, [bookingId, payable, `pay-init-${bookingId}`]);
-      return { id: bookingId, payable, replay: false, category: l.category as string, needsSeatLock: l.category === 'BUS' };
+      return { id: bookingId, payable, replay: false, needsSeatLock: l.category === 'BUS' };
     });
 
     if (created.replay) return { bookingId: created.id, payable: created.payable, replay: true };
@@ -84,7 +100,7 @@ export class CheckoutService {
       try {
         await this.seatInv.lockSeats(dto.listingId, dto.seatLabels!, created.id);
       } catch (e) {
-        await this.pool.query(`UPDATE bookings SET booking_status='CANCELLED', payment_status='FAILED' WHERE id=$1`, [created.id]);
+        await this.cancelUnpaid(created.id);
         throw e;
       }
     }
@@ -93,6 +109,15 @@ export class CheckoutService {
     const { orderId } = await this.gateway.createOrder({ amount: created.payable, bookingId: created.id, paymentId: pay.rows[0].id });
     await this.pool.query(`UPDATE payments SET gateway_order_id=$2 WHERE id=$1`, [pay.rows[0].id, orderId]);
     return { bookingId: created.id, payable: created.payable, orderId, replay: false };
+  }
+
+  /** Seat lock failed: cancel and give back any reserved cashback. */
+  private async cancelUnpaid(bookingId: string) {
+    await withTransaction(this.pool, async (c) => {
+      await c.query(`UPDATE bookings SET booking_status='CANCELLED', payment_status='FAILED' WHERE id=$1`, [bookingId]);
+      await c.query(`UPDATE payments SET status='FAILED' WHERE booking_id=$1 AND status='PENDING'`, [bookingId]);
+      await this.wallet.restoreInTx(c, bookingId);
+    });
   }
 
   /** New payment attempt after a failure. Only the booking's passenger; booking must still be REQUESTED. */
