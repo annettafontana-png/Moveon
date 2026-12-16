@@ -12,6 +12,7 @@ import { CheckoutModule } from './modules/checkout/checkout.module';
 import { ListingsModule } from './modules/listings/listings.module';
 import { SafetyModule } from './modules/safety/safety.module';
 import { VerificationModule } from './modules/verification/verification.module';
+import { BusModule } from './modules/bus/bus.module';
 import { AdminModule } from './modules/admin/admin.module';
 import { HealthController } from './health.controller';
 
@@ -23,7 +24,7 @@ import { HealthController } from './health.controller';
 @Module({
   imports: [
     DbModule, AuthModule, PlatformFeesModule, SeatInventoryModule, CashbackModule, RefundsModule, WalletModule,
-    SettlementsModule, BookingsModule, CheckoutModule, ListingsModule, SafetyModule, VerificationModule, AdminModule,
+    SettlementsModule, BookingsModule, CheckoutModule, ListingsModule, SafetyModule, VerificationModule, BusModule, AdminModule,
   ],
   controllers: [HealthController],
 })
