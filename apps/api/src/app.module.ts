@@ -10,18 +10,19 @@ import { SettlementsModule } from './modules/settlements/settlements.module';
 import { BookingsModule } from './modules/bookings/bookings.module';
 import { CheckoutModule } from './modules/checkout/checkout.module';
 import { ListingsModule } from './modules/listings/listings.module';
+import { SafetyModule } from './modules/safety/safety.module';
 import { AdminModule } from './modules/admin/admin.module';
 import { HealthController } from './health.controller';
 
 /**
  * Modular monolith: each module has clear boundaries so it can be extracted later.
- * Planned: users, verification, vehicles, notifications, chat, tracking, ratings, reports,
- * disputes, fraud, analytics.
+ * Planned: users/profile, verification review, vehicles, notifications worker (outbox), chat, live tracking,
+ * disputes, fraud rules, analytics.
  */
 @Module({
   imports: [
     DbModule, AuthModule, PlatformFeesModule, SeatInventoryModule, CashbackModule, RefundsModule, WalletModule,
-    SettlementsModule, BookingsModule, CheckoutModule, ListingsModule, AdminModule,
+    SettlementsModule, BookingsModule, CheckoutModule, ListingsModule, SafetyModule, AdminModule,
   ],
   controllers: [HealthController],
 })
