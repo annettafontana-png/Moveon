@@ -1,30 +1,21 @@
-/**
- * Private object storage for identity/vehicle documents.
- * Production: S3 private bucket, server-side encryption (KMS), presigned PUT with a short TTL and a size/content-type
- * condition, presigned GET (minutes) for staff review only. Documents are never public.
- */
+import { Logger } from '@nestjs/common';
+import { randomUUID } from 'crypto';
+
 export interface StorageProvider {
-  presignUpload(p: { key: string; contentType: string; maxBytes: number }): Promise<{ url: string; method: 'PUT'; headers: Record<string, string> }>;
-  presignView(key: string, ttlSeconds: number): Promise<string>;
-  exists(key: string): Promise<boolean>;
+  /** Short-lived URL the client uploads a file to. Key is chosen by the server, never by the client. */
+  presignUpload(p: { key: string; contentType: string; maxBytes: number }): Promise<{ uploadUrl: string; headers?: Record<string, string> }>;
+  /** Short-lived URL for staff to view a private document. */
+  presignDownload(key: string): Promise<string>;
 }
 export const STORAGE_PROVIDER = 'STORAGE_PROVIDER';
 
-/** Dev stub. Refuses to run in production so fake URLs can never be handed to real users. */
+/**
+ * DEV STUB — does not store anything. Replace with an S3 implementation (private bucket, SSE encryption,
+ * presigned PUT with content-length-range, presigned GET with short expiry).
+ */
 export class DevStorageProvider implements StorageProvider {
-  private guard() {
-    if (process.env.NODE_ENV === 'production') throw new Error('Storage provider not configured: S3 is required in production');
-  }
-  async presignUpload(p: { key: string; contentType: string; maxBytes: number }) {
-    this.guard();
-    return { url: `http://localhost:4566/dev-uploads/${p.key}`, method: 'PUT' as const, headers: { 'Content-Type': p.contentType } };
-  }
-  async presignView(key: string) {
-    this.guard();
-    return `http://localhost:4566/dev-uploads/${key}?dev=1`;
-  }
-  async exists() {
-    this.guard();
-    return true;
-  }
+  private log = new Logger('Storage');
+  constructor() { if (process.env.NODE_ENV === 'production') throw new Error('Configure a real StorageProvider (S3) for production'); }
+  async presignUpload(p: { key: string }) { this.log.warn(`DEV upload stub for ${p.key}`); return { uploadUrl: `http://localhost/dev-upload/${p.key}-${randomUUID()}` }; }
+  async presignDownload(key: string) { return `http://localhost/dev-download/${key}`; }
 }

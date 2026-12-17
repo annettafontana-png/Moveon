@@ -1,20 +1,20 @@
-import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
 import { VerificationService } from './verification.service';
 import { VerificationAdminService } from './verification-admin.service';
 import { JwtAuthGuard, RolesGuard, Roles, CurrentUser } from '../auth/guards';
 import { JwtPayload } from '../auth/jwt';
 
-@Controller('verification')
+@Controller()
 @UseGuards(JwtAuthGuard)
 export class VerificationController {
   constructor(private v: VerificationService) {}
-
-  @Get('status') status(@CurrentUser() u: JwtPayload) { return this.v.status(u.sub); }
+  @Post('vehicles') addVehicle(@CurrentUser() u: JwtPayload, @Body() b: any) { return this.v.addVehicle(u.sub, b); }
   @Get('vehicles') vehicles(@CurrentUser() u: JwtPayload) { return this.v.listVehicles(u.sub); }
-  @Post('vehicles') addVehicle(@CurrentUser() u: JwtPayload, @Body() b: any) { return this.v.registerVehicle(u.sub, b); }
-  @Post('bus-operator') addOperator(@CurrentUser() u: JwtPayload, @Body() b: any) { return this.v.registerOperator(u.sub, b); }
-  @Post('documents') upload(@CurrentUser() u: JwtPayload, @Body() b: any) { return this.v.createUpload(u.sub, b); }
-  @Post('requests') submit(@CurrentUser() u: JwtPayload, @Body() b: any) { return this.v.submit(u.sub, b); }
+  @Post('verification/documents/presign') presign(@CurrentUser() u: JwtPayload, @Body() b: any) { return this.v.presign(u.sub, b); }
+  @Post('verification/documents') submit(@CurrentUser() u: JwtPayload, @Body() b: any) { return this.v.submitDocument(u.sub, b); }
+  @Post('verification/roles') role(@CurrentUser() u: JwtPayload, @Body() b: { role: string }) { return this.v.requestRole(u.sub, b?.role); }
+  @Get('verification/status') status(@CurrentUser() u: JwtPayload) { return this.v.status(u.sub); }
+  @Post('operators') operator(@CurrentUser() u: JwtPayload, @Body() b: any) { return this.v.applyOperator(u.sub, b); }
 }
 
 @Controller('admin/verification')
@@ -22,12 +22,8 @@ export class VerificationController {
 @Roles('ADMIN', 'VERIFICATION_STAFF')
 export class VerificationAdminController {
   constructor(private a: VerificationAdminService) {}
-
-  @Get('requests') list(@Query('status') s?: string) { return this.a.list(s); }
-  @Get('requests/:id') detail(@Param('id') id: string) { return this.a.detail(id); }
-  @Post('documents/:id/review') review(@CurrentUser() u: JwtPayload, @Param('id') id: string, @Body() b: any) { return this.a.reviewDocument(u.sub, id, b); }
-  @Post('requests/:id/decision') decide(@CurrentUser() u: JwtPayload, @Param('id') id: string, @Body() b: any) { return this.a.decide(u.sub, id, b); }
-
-  /** Handler-level role overrides the class-level one: only ADMIN may run the expiry job. */
-  @Post('jobs/expire-documents') @Roles('ADMIN') expire(@CurrentUser() u: JwtPayload) { return this.a.expireDocuments(u.sub); }
+  @Get('queue') queue() { return this.a.queue(); }
+  @Post('documents/:id/decision') decide(@CurrentUser() u: JwtPayload, @Param('id') id: string, @Body() b: any) { return this.a.decide(u.sub, id, b); }
+  @Post('operators/:id/decision') operator(@CurrentUser() u: JwtPayload, @Param('id') id: string, @Body() b: any) { return this.a.decideOperator(u.sub, id, b); }
+  @Post('jobs/expire') async expire() { return { expired: await this.a.expireDocuments() }; }
 }
