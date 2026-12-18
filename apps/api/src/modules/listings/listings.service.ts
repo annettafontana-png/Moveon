@@ -8,7 +8,7 @@ import { PlatformFeesService } from '../platform-fees/platform-fees.service';
 export interface Place { name: string; lat: number; lng: number }
 export interface PublishListingDto {
   category: Category;
-  cityId?: string;
+  cityId: string;           // required: the city ban check cannot be skipped by leaving it out
   vehicleId?: string;       // required for all except BUS
   operatorId?: string;      // required for BUS
   origin: Place;
@@ -38,6 +38,11 @@ const COST_SHARE_MAX_PAISE_PER_KM = Number(process.env.COST_SHARE_MAX_PAISE_PER_
 const MAX_PRIVATE_LISTINGS_PER_DAY = Number(process.env.MAX_PRIVATE_LISTINGS_PER_DAY ?? 6);
 const ROAD_FACTOR = 1.3;
 
+// Anti-abuse: a listing needs a real, payable price. A free or Re.1 listing lets two accounts farm the welcome cashback.
+// Default INR 10; the database refuses anything under INR 1 regardless of this setting.
+const MIN_PRICE_PER_SEAT_PAISE = Math.max(100, Number(process.env.MIN_PRICE_PER_SEAT_PAISE ?? 1000));
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const validPlace = (p?: Place) => !!p && typeof p.name === 'string' && p.name.length > 0 &&
   Number.isFinite(p.lat) && p.lat >= -90 && p.lat <= 90 && Number.isFinite(p.lng) && p.lng >= -180 && p.lng <= 180;
 
@@ -55,7 +60,9 @@ export class ListingsService {
     if (!ROLE_FOR[dto?.category]) throw new BadRequestException('Unknown category');
     if (!validPlace(dto.origin) || !validPlace(dto.dest)) throw new BadRequestException('Valid origin and destination are required');
     if (!Number.isInteger(dto.totalSeats) || dto.totalSeats < 1 || dto.totalSeats > 60) throw new BadRequestException('Invalid seat count');
-    if (!Number.isInteger(dto.pricePerSeat) || dto.pricePerSeat < 0) throw new BadRequestException('pricePerSeat must be integer paise');
+    if (typeof dto.cityId !== 'string' || !UUID_RE.test(dto.cityId)) throw new BadRequestException('cityId is required');
+    if (!Number.isInteger(dto.pricePerSeat) || dto.pricePerSeat < MIN_PRICE_PER_SEAT_PAISE)
+      throw new BadRequestException(`pricePerSeat must be integer paise, at least ₹${(MIN_PRICE_PER_SEAT_PAISE / 100).toFixed(0)}`);
     const departs = new Date(dto.departsAt);
     if (isNaN(+departs) || departs <= new Date() || +departs > Date.now() + 90 * 864e5) throw new BadRequestException('departsAt must be in the future (within 90 days)');
     const distanceKm = km(dto.origin, dto.dest) * ROAD_FACTOR;
@@ -65,11 +72,10 @@ export class ListingsService {
       const role = await c.query(`SELECT 1 FROM user_roles WHERE user_id=$1 AND role=$2 AND status='VERIFIED'`, [userId, ROLE_FOR[dto.category]]);
       if (!role.rowCount) throw new ForbiddenException('Verification for this category is not complete');
 
-      // 2. City must have the category enabled (e.g. bike pool off where illegal).
-      if (dto.cityId) {
-        const cc = await c.query(`SELECT enabled FROM city_categories WHERE city_id=$1 AND category=$2`, [dto.cityId, dto.category]);
-        if (!cc.rows[0]?.enabled) throw new ForbiddenException('This category is not available in this city');
-      }
+      // 2. The city is mandatory and must have the category enabled (e.g. bike pool off where it is not allowed).
+      //    Leaving cityId out used to skip this check entirely.
+      const cc = await c.query(`SELECT enabled FROM city_categories WHERE city_id=$1 AND category=$2`, [dto.cityId, dto.category]);
+      if (!cc.rows[0]?.enabled) throw new ForbiddenException('This category is not available in this city');
 
       let vehicleType: string | undefined; let operatorId: string | undefined;
       if (dto.category === 'BUS') {
@@ -109,7 +115,7 @@ export class ListingsService {
         `INSERT INTO listings (category, publisher_id, operator_id, vehicle_id, city_id, origin_name, origin_lat, origin_lng,
            dest_name, dest_lat, dest_lng, departs_at, total_seats, price_per_seat, allows_full_vehicle, recurrence_rule, group_id, preferences)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id`,
-        [dto.category, dto.category === 'BUS' ? null : userId, operatorId ?? null, dto.vehicleId ?? null, dto.cityId ?? null,
+        [dto.category, dto.category === 'BUS' ? null : userId, operatorId ?? null, dto.vehicleId ?? null, dto.cityId,
          dto.origin.name, dto.origin.lat, dto.origin.lng, dto.dest.name, dto.dest.lat, dto.dest.lng, departs,
          dto.totalSeats, dto.pricePerSeat, !!dto.allowsFullVehicle, dto.recurrenceRule ?? null, dto.groupId ?? null, JSON.stringify(dto.preferences ?? {})]);
       const id: string = l.rows[0].id;

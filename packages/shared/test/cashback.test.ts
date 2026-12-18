@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { evaluateCashback, DEFAULT_CAMPAIGN, BookingForCashback } from '../src';
+import { evaluateCashback, DEFAULT_CAMPAIGN, MIN_WELCOME_BOOKING_PAISE, BookingForCashback } from '../src';
 
 const user = { hasEverBeenGranted: false, flaggedDuplicateAccount: false };
 const base: BookingForCashback = {
@@ -43,5 +43,18 @@ describe('welcome cashback', () => {
   it('disabled campaign or duplicate account is not eligible', () => {
     expect(evaluateCashback({ ...DEFAULT_CAMPAIGN, enabled: false }, user, null).status).toBe('NOT_ELIGIBLE');
     expect(evaluateCashback(DEFAULT_CAMPAIGN, { ...user, flaggedDuplicateAccount: true }, null).status).toBe('NOT_ELIGIBLE');
+  });
+
+  it('a free or tiny booking never earns the welcome cashback', () => {
+    const done = { ...base, bookingStatus: 'COMPLETED' as const, completionVerified: true };
+    expect(evaluateCashback(DEFAULT_CAMPAIGN, user, { ...done, amount: 0 }).status).toBe('NOT_ELIGIBLE');
+    expect(evaluateCashback(DEFAULT_CAMPAIGN, user, { ...done, amount: MIN_WELCOME_BOOKING_PAISE - 1 }).status).toBe('NOT_ELIGIBLE');
+    expect(evaluateCashback(DEFAULT_CAMPAIGN, user, { ...done, amount: MIN_WELCOME_BOOKING_PAISE }).status).toBe('EARNED');
+  });
+
+  it('a campaign configured with a minimum of 0 still cannot reward a free booking', () => {
+    const lax = { ...DEFAULT_CAMPAIGN, minBookingValue: 0 };
+    const done = { ...base, bookingStatus: 'COMPLETED' as const, completionVerified: true, amount: 0 };
+    expect(evaluateCashback(lax, user, done).status).toBe('NOT_ELIGIBLE');
   });
 });

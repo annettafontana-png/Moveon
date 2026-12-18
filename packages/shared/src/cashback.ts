@@ -1,5 +1,8 @@
 import { Paise, CashbackStatus, Category } from './types';
 
+/** Hard floor for the welcome cashback: a free or tiny booking can never earn it, whatever the campaign says. INR 50. */
+export const MIN_WELCOME_BOOKING_PAISE: Paise = 5000;
+
 export interface CashbackCampaign {
   enabled: boolean;
   rewardAmount: Paise; // default 10000 = INR 100
@@ -12,7 +15,7 @@ export interface CashbackCampaign {
 export const DEFAULT_CAMPAIGN: CashbackCampaign = {
   enabled: true,
   rewardAmount: 10000,
-  minBookingValue: 0,
+  minBookingValue: MIN_WELCOME_BOOKING_PAISE,
   eligibleCategories: ['CAR_POOL', 'TAXI', 'BUS', 'BIKE_POOL', 'OFFICE_COMMUTE'],
   expiryDays: null,
   budgetRemaining: null,
@@ -49,7 +52,7 @@ export function evaluateCashback(
 
   if (!campaign.eligibleCategories.includes(booking.category))
     return { status: 'NOT_ELIGIBLE', reason: 'Category not eligible' };
-  if (booking.amount < campaign.minBookingValue)
+  if (booking.amount < Math.max(campaign.minBookingValue, MIN_WELCOME_BOOKING_PAISE))
     return { status: 'NOT_ELIGIBLE', reason: 'Below minimum booking value' };
   if (booking.flaggedFraud || booking.selfBooking)
     return { status: 'NOT_ELIGIBLE', reason: 'Booking under review' };
