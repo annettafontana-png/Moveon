@@ -1,13 +1,14 @@
 import { Module } from '@nestjs/common';
 import { ChatService } from './chat.service';
-import { ChatController } from './chat.controller';
-import { CallsController, CallsService, CALL_PROVIDER, NotConfiguredCallProvider } from './calls';
-import { SafetyModule } from '../safety/safety.module';
+import { ChatController, CallsController, ChatAdminController } from './chat.controllers';
+import { CALL_MASKING_PROVIDER, DevCallMaskingProvider } from './call-masking.provider';
+import { RealtimeModule } from '../realtime/realtime.module';
 import { AuthModule } from '../auth/auth.module';
 
 @Module({
-  imports: [AuthModule, SafetyModule],
-  providers: [ChatService, CallsService, { provide: CALL_PROVIDER, useClass: NotConfiguredCallProvider }],
-  controllers: [ChatController, CallsController],
+  imports: [AuthModule, RealtimeModule],
+  providers: [ChatService, { provide: CALL_MASKING_PROVIDER, useClass: DevCallMaskingProvider }],
+  controllers: [ChatController, CallsController, ChatAdminController],
+  exports: [ChatService],
 })
 export class ChatModule {}

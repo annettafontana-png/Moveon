@@ -1,10 +1,8 @@
-import { Global, Module } from '@nestjs/common';
-import { REALTIME_BUS, createBus } from './bus';
-import { BookingAccessService } from './booking-access.service';
+import { Module } from '@nestjs/common';
+import { InMemoryRealtimeBus, REALTIME_BUS } from './realtime.bus';
 
-@Global()
 @Module({
-  providers: [{ provide: REALTIME_BUS, useFactory: createBus }, BookingAccessService],
-  exports: [REALTIME_BUS, BookingAccessService],
+  providers: [{ provide: REALTIME_BUS, useClass: InMemoryRealtimeBus }],
+  exports: [REALTIME_BUS],
 })
 export class RealtimeModule {}
