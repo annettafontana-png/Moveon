@@ -54,8 +54,15 @@ export class VerificationAdminService {
       const o = q.rows[0];
       if (!o) throw new NotFoundException('Operator not found');
       if (o.owner_user_id === reviewerId) throw new ForbiddenException('You cannot review your own application');
-      await c.query(`UPDATE bus_operators SET status=$2 WHERE id=$1`, [operatorId, b.decision]);
-      await c.query(`UPDATE user_roles SET status=$3, granted_at = CASE WHEN $3='VERIFIED' THEN now() ELSE granted_at END WHERE user_id=$1 AND role='BUS_OPERATOR' AND $3 IS NOT NULL`, [o.owner_user_id, 'BUS_OPERATOR', b.decision]);
+      await c.query(`UPDATE bus_operators SET status=$2::verification_status WHERE id=$1`, [operatorId, b.decision]);
+      // Every parameter is used: the earlier version passed an unused $2, which Postgres rejects.
+      await c.query(
+        `UPDATE user_roles SET status=$2::verification_status,
+                granted_at = CASE WHEN $2::text='VERIFIED' THEN now() ELSE granted_at END
+          WHERE user_id=$1 AND role='BUS_OPERATOR'`, [o.owner_user_id, b.decision]);
+      await c.query(`INSERT INTO notifications (user_id, kind, title, body) VALUES ($1,'VERIFICATION',$2,$3)`,
+        [o.owner_user_id, b.decision === 'VERIFIED' ? 'Bus operator approved' : 'Bus operator application needs attention',
+         b.decision === 'VERIFIED' ? 'You can now manage buses and seat layouts.' : `Your application was not approved: ${b.reason!.trim()}`]);
       await c.query(`INSERT INTO audit_logs (actor_id, action, entity, entity_id, after) VALUES ($1,'OPERATOR_REVIEWED','bus_operator',$2,$3)`, [reviewerId, operatorId, JSON.stringify(b)]);
       return { operatorId, status: b.decision };
     });
