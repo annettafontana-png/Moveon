@@ -20,19 +20,19 @@ import { BusModule } from './modules/bus/bus.module';
 import { OutboxModule } from './modules/outbox/outbox.module';
 import { DisputesModule } from './modules/disputes/disputes.module';
 import { FraudModule } from './modules/fraud/fraud.module';
+import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { AdminModule } from './modules/admin/admin.module';
 import { HealthController } from './health.controller';
 
 /**
  * Modular monolith: each module has clear boundaries so it can be extracted later.
- * Planned: analytics.
  * The earlier modules/live module is replaced by tracking + chat and is intentionally not registered.
  */
 @Module({
   imports: [
     DbModule, RealtimeModule, AuthModule, PlatformFeesModule, SeatInventoryModule, CashbackModule, RefundsModule, WalletModule,
     SettlementsModule, BookingsModule, CheckoutModule, ListingsModule, SafetyModule, TrackingModule, ChatModule,
-    VerificationModule, ProfileModule, BusModule, OutboxModule, DisputesModule, FraudModule, AdminModule,
+    VerificationModule, ProfileModule, BusModule, OutboxModule, DisputesModule, FraudModule, AnalyticsModule, AdminModule,
   ],
   controllers: [HealthController],
 })
