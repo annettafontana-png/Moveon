@@ -1,6 +1,5 @@
 import { Module } from '@nestjs/common';
 import { DbModule } from './db/db.module';
-import { RealtimeModule } from './modules/realtime/realtime.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { PlatformFeesModule } from './modules/platform-fees/platform-fees.module';
 import { SeatInventoryModule } from './modules/seat-inventory/seat-inventory.module';
@@ -12,22 +11,25 @@ import { BookingsModule } from './modules/bookings/bookings.module';
 import { CheckoutModule } from './modules/checkout/checkout.module';
 import { ListingsModule } from './modules/listings/listings.module';
 import { SafetyModule } from './modules/safety/safety.module';
+import { RealtimeModule } from './modules/realtime/realtime.module';
 import { TrackingModule } from './modules/tracking/tracking.module';
 import { ChatModule } from './modules/chat/chat.module';
 import { VerificationModule } from './modules/verification/verification.module';
 import { ProfileModule } from './modules/profile/profile.module';
+import { BusModule } from './modules/bus/bus.module';
 import { AdminModule } from './modules/admin/admin.module';
 import { HealthController } from './health.controller';
 
 /**
  * Modular monolith: each module has clear boundaries so it can be extracted later.
  * Planned: notifications/outbox worker, disputes, fraud rules, analytics.
+ * The earlier modules/live module is replaced by tracking + chat and is intentionally not registered.
  */
 @Module({
   imports: [
     DbModule, RealtimeModule, AuthModule, PlatformFeesModule, SeatInventoryModule, CashbackModule, RefundsModule, WalletModule,
     SettlementsModule, BookingsModule, CheckoutModule, ListingsModule, SafetyModule, TrackingModule, ChatModule,
-    VerificationModule, ProfileModule, AdminModule,
+    VerificationModule, ProfileModule, BusModule, AdminModule,
   ],
   controllers: [HealthController],
 })
