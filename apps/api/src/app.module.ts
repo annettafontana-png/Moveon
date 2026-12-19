@@ -8,6 +8,7 @@ import { RefundsModule } from './modules/refunds/refunds.module';
 import { WalletModule } from './modules/wallet/wallet.module';
 import { SettlementsModule } from './modules/settlements/settlements.module';
 import { BookingsModule } from './modules/bookings/bookings.module';
+import { MyBookingsModule } from './modules/my-bookings/my-bookings.module';
 import { CheckoutModule } from './modules/checkout/checkout.module';
 import { ListingsModule } from './modules/listings/listings.module';
 import { SafetyModule } from './modules/safety/safety.module';
@@ -31,7 +32,7 @@ import { HealthController } from './health.controller';
 @Module({
   imports: [
     DbModule, RealtimeModule, AuthModule, PlatformFeesModule, SeatInventoryModule, CashbackModule, RefundsModule, WalletModule,
-    SettlementsModule, BookingsModule, CheckoutModule, ListingsModule, SafetyModule, TrackingModule, ChatModule,
+    SettlementsModule, BookingsModule, MyBookingsModule, CheckoutModule, ListingsModule, SafetyModule, TrackingModule, ChatModule,
     VerificationModule, ProfileModule, BusModule, OutboxModule, DisputesModule, FraudModule, AnalyticsModule, AdminModule,
   ],
   controllers: [HealthController],

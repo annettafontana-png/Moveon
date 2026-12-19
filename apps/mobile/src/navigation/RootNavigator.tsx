@@ -8,6 +8,8 @@ import { PublishScreen } from '../screens/PublishScreen';
 import { BookingsScreen } from '../screens/BookingsScreen';
 import { ProfileScreen } from '../screens/ProfileScreen';
 import { ResultsScreen } from '../screens/ResultsScreen';
+import { RideDetailScreen } from '../screens/RideDetailScreen';
+import { BookingDetailScreen } from '../screens/BookingDetailScreen';
 import { useTheme, palette } from '../theme';
 import type { RootStackParamList } from './types';
 
@@ -44,6 +46,8 @@ export function RootNavigator() {
     <Stack.Navigator screenOptions={{ headerStyle: { backgroundColor: t.surface }, headerTintColor: t.text, headerTitleStyle: { fontWeight: '700' } }}>
       <Stack.Screen name="Tabs" component={Tabs} options={{ headerShown: false }} />
       <Stack.Screen name="Results" component={ResultsScreen} options={{ title: 'Available rides' }} />
+      <Stack.Screen name="RideDetail" component={RideDetailScreen} options={{ title: 'Your ride' }} />
+      <Stack.Screen name="BookingDetail" component={BookingDetailScreen} options={{ title: 'Booking' }} />
     </Stack.Navigator>
   );
 }
