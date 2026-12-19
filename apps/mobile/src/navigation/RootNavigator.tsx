@@ -1,17 +1,21 @@
 import React from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { Text } from 'react-native';
 import { HomeScreen } from '../screens/HomeScreen';
 import { ExploreScreen } from '../screens/ExploreScreen';
 import { PublishScreen } from '../screens/PublishScreen';
 import { BookingsScreen } from '../screens/BookingsScreen';
 import { ProfileScreen } from '../screens/ProfileScreen';
+import { ResultsScreen } from '../screens/ResultsScreen';
 import { useTheme, palette } from '../theme';
+import type { RootStackParamList } from './types';
 
 const Tab = createBottomTabNavigator();
-const icons: Record<string, string> = { Home: '🏠', Explore: '🧭', Publish: '➕', Bookings: '🎫', Profile: '👤' };
+const Stack = createNativeStackNavigator<RootStackParamList>();
+const icons: Record<string, string> = { Home: '\u{1F3E0}', Explore: '\u{1F9ED}', Publish: '\u2795', Bookings: '\u{1F3AB}', Profile: '\u{1F464}' };
 
-export function RootNavigator() {
+function Tabs() {
   const t = useTheme();
   return (
     <Tab.Navigator
@@ -31,5 +35,15 @@ export function RootNavigator() {
       <Tab.Screen name="Bookings" component={BookingsScreen} />
       <Tab.Screen name="Profile" component={ProfileScreen} />
     </Tab.Navigator>
+  );
+}
+
+export function RootNavigator() {
+  const t = useTheme();
+  return (
+    <Stack.Navigator screenOptions={{ headerStyle: { backgroundColor: t.surface }, headerTintColor: t.text, headerTitleStyle: { fontWeight: '700' } }}>
+      <Stack.Screen name="Tabs" component={Tabs} options={{ headerShown: false }} />
+      <Stack.Screen name="Results" component={ResultsScreen} options={{ title: 'Available rides' }} />
+    </Stack.Navigator>
   );
 }
