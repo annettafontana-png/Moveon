@@ -127,13 +127,21 @@ export class BookingsService {
          VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (booking_id) DO NOTHING`,
         [bookingId, b.publisher_id, b.operator_id, b.base_amount, platformFee, publisherReceives],
       );
+      // The ledger refuses amounts of 0 or less. A zero fee (a 0% rule) or a zero share (a fee as large as a very
+      // cheap fare) is simply not posted. Before this, such a booking could never be completed.
       const earningsLedger = b.operator_id ? 'OPERATOR_EARNINGS' : 'PUBLISHER_EARNINGS';
-      await c.query(
-        `INSERT INTO ledger_entries (ledger, entry_type, amount, user_id, booking_id, reference, idempotency_key)
-         VALUES ('PLATFORM_REVENUE','CREDIT',$1,NULL,$3,'platform-fee',$4),
-                ($5,'CREDIT',$2,$6,$3,'earnings',$7)`,
-        [platformFee, publisherReceives, bookingId, `fee-${bookingId}`, earningsLedger, b.publisher_id, `earn-${bookingId}`],
-      );
+      if (platformFee > 0) {
+        await c.query(
+          `INSERT INTO ledger_entries (ledger, entry_type, amount, user_id, booking_id, reference, idempotency_key)
+           VALUES ('PLATFORM_REVENUE','CREDIT',$1,NULL,$2,'platform-fee',$3)`,
+          [platformFee, bookingId, `fee-${bookingId}`]);
+      }
+      if (publisherReceives > 0) {
+        await c.query(
+          `INSERT INTO ledger_entries (ledger, entry_type, amount, user_id, booking_id, reference, idempotency_key)
+           VALUES ($1,'CREDIT',$2,$3,$4,'earnings',$5)`,
+          [earningsLedger, publisherReceives, b.publisher_id, bookingId, `earn-${bookingId}`]);
+      }
 
       const cb = await this.cashback.creditIfEligible(c, bookingId);
       return { alreadyCompleted: false, platformFee, publisherReceives, cashback: cb };
